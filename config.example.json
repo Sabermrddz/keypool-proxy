@@ -1,0 +1,8 @@
+{
+  "port": 8787,
+  "host": "127.0.0.1",
+  "openCodeInferenceUrl": "https://opencode.ai/inference/openai/v1/chat/completions",
+  "openCodeModelsUrl": "https://opencode.ai/inference/v1/models",
+  "defaultModel": "",
+  "openCodeTimeoutMs": 180000
+}

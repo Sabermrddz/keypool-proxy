@@ -1,0 +1,26 @@
+{
+  "key1": {
+    "status": "cooling",
+    "cooldownUntil": 1798049691767,
+    "requests": 0,
+    "errors": 1,
+    "lastUsed": 1798045498767,
+    "lastError": "HTTP 429"
+  },
+  "key2": {
+    "status": "cooling",
+    "cooldownUntil": 1798049287516,
+    "requests": 0,
+    "errors": 1,
+    "lastUsed": 1798045499516,
+    "lastError": "HTTP 429"
+  },
+  "key-main": {
+    "status": "cooling",
+    "cooldownUntil": 1798051095313,
+    "requests": 5,
+    "errors": 2,
+    "lastUsed": 1798046770313,
+    "lastError": "HTTP 429"
+  }
+}
