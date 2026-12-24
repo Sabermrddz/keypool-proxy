@@ -2,6 +2,8 @@
 
 const crypto = require('crypto');
 const { buildCliHeaders, buildUpstreamBody } = require('./cli-envelope');
+const { renameToolArgs, createSseArgRewriter } = require('./tool-args');
+const bodyLogger = require('../tools/body-logger');
 
 const MAX_BODY_BYTES = 32 * 1024 * 1024;
 
@@ -225,12 +227,53 @@ async function passthroughCompletion(req, res, ctx, payload) {
   }
 }
 
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// The opencode free tier allows ~1 concurrent generation per account: in
+// production logs, parallel requests produce one 200 and the rest 429
+// "FreeUsageLimitError" within the same second. So gateway calls are
+// serialized through this slot queue — concurrent downstream requests wait
+// and run one at a time. Retry backoffs happen while holding the slot, so
+// retries cannot collide with the queue either.
+let gatewaySlots = null;
+function getGatewaySlots(cfg, logger) {
+  if (gatewaySlots) return gatewaySlots;
+  const limit = cfg.gatewayMaxConcurrency;
+  if (!Number.isFinite(limit) || limit <= 0) return null; // queuing disabled
+  let active = 0;
+  const waiting = [];
+  gatewaySlots = function schedule(fn) {
+    return new Promise((resolve, reject) => {
+      const run = async () => {
+        active++;
+        try {
+          resolve(await fn());
+        } catch (err) {
+          reject(err);
+        } finally {
+          active--;
+          const next = waiting.shift();
+          if (next) next();
+        }
+      };
+      if (active < limit) {
+        run();
+      } else {
+        logger.info(`gateway slot queue: request queued (${waiting.length + 1} waiting, limit ${limit})`);
+        waiting.push(run);
+      }
+    });
+  };
+  return gatewaySlots;
+}
+
 // Envelope mode: every request leaves this proxy wearing the exact identity
 // of a real opencode CLI agent call (captured headers + CLI envelope body +
 // a session id the gateway has on record). The gateway's 5xx / 429 answers
-// mean "this does not look like an opencode client / that session is not
-// recognised" — NOT "credits are gone" — so on those statuses we rotate to
-// another session id and retry instead of giving up.
+// are usually TRANSIENT: per-account concurrency limits or quota flicker —
+// production logs show the same session answering 200 one second after a
+// 429. So on those statuses we back off, retry the same session once, and
+// only then rotate to another session id, instead of giving up.
 async function envelopeCompletion(req, res, ctx, payload) {
   const { cfg, logger } = ctx;
   const pool = ctx.sessionPool;
@@ -238,16 +281,38 @@ async function envelopeCompletion(req, res, ctx, payload) {
   const wantedStream = payload.stream === true;
   const upstreamBody = buildUpstreamBody(payload, payload.model, {
     appendClientSystem: cfg.appendClientSystem,
+    maxTools: cfg.maxTools,
   });
   const bodyText = JSON.stringify(upstreamBody);
 
   const tried = new Set();
   const maxAttempts = 1 + Math.max(0, cfg.sessionRotateRetries);
+  let lastSessionId = null;
+  let sameSessionRetried = false;
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     if (res.destroyed) return;
+    if (attempt > 1) {
+      // Exponential-ish backoff: 1s, 2s, 3s, ... — gives the gateway's
+      // concurrency window / quota flicker time to clear before we retry.
+      const waitMs = 1000 * (attempt - 1);
+      logger.info(`backing off ${waitMs}ms before retry (attempt ${attempt}/${maxAttempts})`);
+      await sleep(waitMs);
+      if (res.destroyed) return;
+    }
     let sessionId = null;
-    if (pool) sessionId = pool.pick(tried);
+    if (attempt === 1) {
+      if (pool) sessionId = pool.pick(tried);
+    } else if (!sameSessionRetried && lastSessionId) {
+      // First retry: same session (429s are usually transient, not session-bound).
+      sameSessionRetried = true;
+      sessionId = lastSessionId;
+    } else {
+      // Later retries: rotate to a different session id.
+      if (lastSessionId) tried.add(lastSessionId);
+      if (pool) sessionId = pool.pick(tried);
+    }
+    lastSessionId = sessionId;
     if (!sessionId) {
       return sendJson(res, 503, openAiError(
         'no opencode session id available: run the opencode CLI once (so a session gets registered for this account) ' +
@@ -274,6 +339,7 @@ async function envelopeCompletion(req, res, ctx, payload) {
 
     let upstream;
     try {
+      bodyLogger.saveUpstream(cfg.openCodeInferenceUrl, upstreamBody, { ...headers, 'Content-Type': 'application/json' });
       upstream = await fetch(cfg.openCodeInferenceUrl, {
         method: 'POST',
         headers: { ...headers, 'Content-Type': 'application/json' },
@@ -300,7 +366,8 @@ async function envelopeCompletion(req, res, ctx, payload) {
       try { detail = (await upstream.text()).slice(0, 300); } catch (_) { /* body already gone */ }
       logger.warn(
         `gateway returned HTTP ${upstream.status} for session ${sessionId} ` +
-        `(attempt ${attempt}/${maxAttempts}) — treating as client-identity/session issue, rotating session and retrying. detail: ${detail}`
+        `(attempt ${attempt}/${maxAttempts}) — transient gateway limit; will back off and retry ` +
+        `(same session first, then rotate). detail: ${detail}`
       );
       tried.add(sessionId);
       cleanup();
@@ -313,9 +380,28 @@ async function envelopeCompletion(req, res, ctx, payload) {
         if (!res.getHeader('content-type')) res.setHeader('content-type', 'text/event-stream');
         res.writeHead(upstream.status);
         logger.info(`OpenCode envelope request: model=${payload.model} session=${sessionId} stream=true status=${upstream.status}`);
-        await relayBody(upstream, res);
+        // Relay the SSE stream through the tool-argument rewriter: CLI-style
+        // camelCase argument keys (forced by the core schemas we must send)
+        // become DSH snake_case before the client's accumulator sees them.
+        const xform = createSseArgRewriter();
+        if (upstream.body) {
+          const decoder = new TextDecoder();
+          for await (const chunk of upstream.body) {
+            if (res.destroyed) break;
+            const out = xform.feed(decoder.decode(chunk, { stream: true }));
+            if (out) res.write(out);
+          }
+          const tail = xform.feed(decoder.decode());
+          if (tail && !res.destroyed) res.write(tail);
+          const fin = xform.flush();
+          if (fin && !res.destroyed) res.write(fin);
+        }
+        if (!res.destroyed) res.end();
       } else if (upstream.ok) {
         const completion = await aggregateSse(upstream, payload.model);
+        for (const tc of completion.choices[0].message.tool_calls || []) {
+          if (tc && tc.function) tc.function.arguments = renameToolArgs(tc.function.name, tc.function.arguments);
+        }
         logger.info(`OpenCode envelope request: model=${payload.model} session=${sessionId} stream=false(status=${upstream.status}) re-aggregated ${completion.choices[0].message.content.length} chars`);
         sendJson(res, 200, completion);
       } else {
@@ -367,6 +453,7 @@ async function handleChatCompletion(req, res, ctx) {
   if (!payload.model) {
     return sendJson(res, 400, openAiError('model is required; set DEFAULT_MODEL or include model in the request', 'invalid_request_error', 'missing_model'));
   }
+  bodyLogger.saveIncoming(payload);
 
   if (cfg.clientMode === 'passthrough') {
     if (!cfg.openCodeApiKey) {
@@ -374,6 +461,8 @@ async function handleChatCompletion(req, res, ctx) {
     }
     return passthroughCompletion(req, res, ctx, payload);
   }
+  const slots = getGatewaySlots(cfg, ctx.logger);
+  if (slots) return slots(() => envelopeCompletion(req, res, ctx, payload));
   return envelopeCompletion(req, res, ctx, payload);
 }
 

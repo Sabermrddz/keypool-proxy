@@ -68,6 +68,20 @@ function loadConfig(rootDir) {
     envelopeAuth: String(pick('OPENCODE_ENVELOPE_AUTH', 'envelopeAuth', 'false')).toLowerCase() === 'true',
     appendClientSystem: String(pick('APPEND_CLIENT_SYSTEM', 'appendClientSystem', 'true')).toLowerCase() !== 'false',
     sessionRotateRetries: Math.max(0, Number(pick('SESSION_ROTATE_RETRIES', 'sessionRotateRetries', 3)) || 0),
+    // The opencode free tier allows ~1 concurrent generation per account;
+    // parallel requests get 429 "FreeUsageLimitError". The proxy serializes
+    // gateway calls through a slot queue (0 disables queuing).
+    gatewayMaxConcurrency: (() => {
+      const v = Number(pick('GATEWAY_MAX_CONCURRENT', 'gatewayMaxConcurrency', 1));
+      return Number.isFinite(v) ? Math.max(0, Math.floor(v)) : 1;
+    })(),
+    // Safety valve for the upstream tools array (0 = no cap, the default).
+    // The gateway showed no count limit of its own (36 tools pass); the real
+    // free-tier trap is the `subagent_fork` tool name, handled in cli-envelope.
+    maxTools: (() => {
+      const v = Number(pick('OPENCODE_MAX_TOOLS', 'maxTools', 0));
+      return Number.isFinite(v) ? Math.max(0, Math.floor(v)) : 0;
+    })(),
     sessionIds: csvList(pick('SESSION_IDS', 'sessionIds', '')),
     sessionScan: String(pick('SESSION_SCAN', 'sessionScan', 'true')).toLowerCase() !== 'false',
     sessionScanMaxAgeDays: Number(pick('SESSION_SCAN_MAX_AGE_DAYS', 'sessionScanMaxAgeDays', 7)),

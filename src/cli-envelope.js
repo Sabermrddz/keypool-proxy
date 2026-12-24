@@ -68,12 +68,44 @@ function textOf(content) {
 
 // Build the upstream body from a client OpenAI-style request:
 //  - exactly ONE system message = captured agent prompt (+ client's system
-//    text appended after it, when opts.appendClientSystem is not false),
-//  - the 11 core tool schemas verbatim; client tools with new names appended,
+//    text appended after it, when opts.appendClientSystem is not false).
+//    The SYSTEM_PROMPT prepend is a hard requirement: the proven-passing
+//    tool set 429s when the prefix is stripped from the system message
+//    (bisect10: F1 fail vs F2 pass, identical tools/headers/session).
+//  - tools: the 11 core CLI tool schemas FIRST, then client (downstream
+//    agent) tool definitions; name collisions resolve to the CORE schema
+//    (client tools carrying a core name are dropped). Measured against the
+//    gateway 2026-12-24 (replay-bisect4..12):
+//      * a tool named `subagent_fork` makes free-model requests fail with a
+//        misleading 429 FreeUsageLimitError, at ANY tool count and position
+//        (12 tools fail; 36-38 tools without it pass) — dropped (DENY_TOOLS);
+//      * at least one core tool schema must be present or the same 429 comes
+//        back (32 client-only tools fail) — the core head guarantees it;
+//      * client-owned schemas for core tool names (DSH ships its own
+//        edit/glob/grep/read/skill/write) 429 in ANY position — the CLI core
+//        schemas must win those six names (bisect8: C1 fail vs C4 pass;
+//        bisect12: H1 core-first-with-DSH-schemas fail vs H3 pass);
+//      * tool ORDER and COUNT are otherwise irrelevant: with clean sets both
+//        client-first and core-first pass (C2/G2 client-first, C3/G1/H3
+//        core-first), and 38 tools pass — no count cap (MAX_TOOLS=0).
+//    Core-first is shipped because it matches the captured CLI request shape.
+//    Consequence: the downstream model sees CLI schemas for the six colliding
+//    names. glob/grep/skill have identical params; edit/read/write differ in
+//    case (CLI filePath/oldString/newString vs DSH file_path/old_string/
+//    new_string) — the proxy normalizes those argument names back to DSH's
+//    snake_case on the response path (see src/tool-args.js), so DSH's tool
+//    executors keep receiving the fields they expect.
+//  - sessions are NOT part of the trap: both the captured CLI session and the
+//    .env fallback session pass with a clean body (bisect7 B, bisect6 T1).
 //  - stream forced to true (the gateway only admits streaming calls); the
 //    proxy re-aggregates SSE back into a JSON completion when the client
 //    asked for stream:false,
 //  - other client fields (model, max_tokens, tool_choice) are preserved.
+// Tool names the gateway rejects for free models (misleading 429). Measured.
+const DENY_TOOLS = new Set(['subagent_fork']);
+// Safety valve only (0 = no cap); the gateway itself showed no count limit.
+const MAX_TOOLS = 0;
+
 function buildUpstreamBody(clientBody, model, opts) {
   const o = opts || {};
   const msgs = Array.isArray(clientBody.messages) ? clientBody.messages : [];
@@ -86,25 +118,39 @@ function buildUpstreamBody(clientBody, model, opts) {
   let systemContent = SYSTEM_PROMPT;
   if (o.appendClientSystem !== false && clientSystem) systemContent += '\n\n' + clientSystem;
 
+  // Tool list: core schemas first, client tools after; collisions resolve to
+  // the core schema (client-owned schemas for core names 429 — see header).
+  // Gateway-denied names are dropped; opts.maxTools > 0 caps the total
+  // (0 = no cap, the default); a cap drops from the tail, i.e. client tools
+  // are sacrificed before the required core head.
+  const maxTools = Number.isFinite(o.maxTools) && o.maxTools > 0 ? Math.floor(o.maxTools) : MAX_TOOLS;
+  const tools = [];
+  const seen = new Set();
+  const clientTools = Array.isArray(clientBody.tools) ? clientBody.tools : [];
+  for (const t of CORE_TOOLS.concat(clientTools)) {
+    const name = t && t.function && t.function.name;
+    if (!name || seen.has(name) || DENY_TOOLS.has(name)) continue;
+    seen.add(name);
+    tools.push(t);
+  }
+  if (maxTools > 0 && tools.length > maxTools) {
+    const dropped = tools.slice(maxTools).map((t) => t.function.name);
+    console.warn(`[envelope] tool list capped ${tools.length} -> ${maxTools} (gateway free-tier limit); dropped: ${dropped.join(',')}`);
+    tools.length = maxTools;
+  }
+
   // Field order matches the captured CLI request exactly:
   // model, max_tokens, messages, tools, tool_choice, stream, stream_options
   const out = {
     model: model,
     max_tokens: Number.isFinite(clientBody.max_tokens) ? clientBody.max_tokens : 32000,
     messages: [{ role: 'system', content: systemContent }].concat(rest),
-    tools: CORE_TOOLS.slice(),
+    tools: tools,
     tool_choice: clientBody.tool_choice || 'auto',
     stream: true,
     stream_options: { include_usage: true },
   };
-
-  const seen = new Set(CORE_TOOLS.map((t) => t.function && t.function.name));
-  const clientTools = Array.isArray(clientBody.tools) ? clientBody.tools : [];
-  for (const t of clientTools) {
-    const name = t && t.function && t.function.name;
-    if (name && !seen.has(name)) { seen.add(name); out.tools.push(t); }
-  }
   return out;
 }
 
-module.exports = { SYSTEM_PROMPT, CORE_TOOLS, CLI_VERSION, buildCliHeaders, buildUpstreamBody };
+module.exports = { SYSTEM_PROMPT, CORE_TOOLS, CLI_VERSION, MAX_TOOLS, buildCliHeaders, buildUpstreamBody };
