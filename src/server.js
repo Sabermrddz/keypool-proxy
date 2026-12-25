@@ -34,7 +34,7 @@ function main() {
   const logger = createLogger(cfg.logFile ? path.resolve(ROOT, cfg.logFile) : null);
   const stats = { startedAt: new Date().toISOString(), requests: 0, failures: 0 };
 
-  // Envelope mode needs a session pool (real CLI-created session ids) and a
+  // Envelope mode needs a session pool (minted opencode session ids) and a
   // model-list cache. In passthrough mode they are simply unused.
   const sessionPool = cfg.clientMode === 'envelope' ? new SessionPool(cfg, logger) : null;
   const modelsCache = new ModelsCache({ ...cfg, modelsUrl: cfg.openCodeModelsUrl }, logger);

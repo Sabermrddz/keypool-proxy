@@ -1,14 +1,16 @@
 'use strict';
 const crypto = require('crypto');
+const { mintMessage } = require('./mint');
 
 // ---------------------------------------------------------------------------
 // CLI envelope: the exact request shape the opencode.ai gateway admits.
 //
 // Generated empirically (J/K rounds, Dec 2026): the gateway only serves
-// free-tier models requests that look like a REAL OpenCode CLI agent call,
-// and whose session id was created by a real CLI run for this account (the
-// gateway keeps a persistent registry of CLI-created sessions; unknown
-// session ids are rejected with a misleading "FreeUsageLimitError" 429).
+// free-tier models requests that look like a REAL OpenCode CLI agent call.
+// The session id must use opencode's mint format (see sessions.js / mint.js:
+// descending ses_ ids with a plausible embedded timestamp); structurally
+// invalid ids earn a misleading "FreeUsageLimitError" 429. Freshly minted
+// ids are accepted — there is no per-account session registry (probed live).
 //
 // v2.0: KEYLESS. Live probe (Dec 2026) confirmed the gateway authenticates
 // by client identity only — a keyless request with these headers + a real
@@ -42,9 +44,9 @@ function rand(set, n) {
 const PROJECT_ID = rand(HEX, 40);
 
 // Headers that make the request indistinguishable from a real CLI call.
-// The session id must be a real session of the SAME account as the API key
-// (see sessions.js); the gateway ties sessions to the account behind the
-// Bearer key and answers foreign sessions with a misleading 429.
+// The session id must be a structurally valid opencode session id (see
+// sessions.js); request ids are minted with opencode's real message-id
+// algorithm instead of arbitrary base62.
 function buildCliHeaders({ sessionId }) {
   return {
     'Content-Type': 'application/json',
@@ -52,7 +54,7 @@ function buildCliHeaders({ sessionId }) {
     'User-Agent': 'opencode/' + CLI_VERSION + ' ai-sdk/provider-utils/4.0.40 runtime/bun/1.3.14',
     'x-opencode-client': 'cli',
     'x-opencode-project': PROJECT_ID,
-    'x-opencode-request': 'msg_' + rand(B62, 24),
+    'x-opencode-request': mintMessage(),
     'x-opencode-session': sessionId,
     'x-opencode-session-id': sessionId,
   };

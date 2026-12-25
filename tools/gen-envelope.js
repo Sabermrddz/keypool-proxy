@@ -28,10 +28,11 @@ const crypto = require('crypto');
 // CLI envelope: the exact request shape the opencode.ai gateway admits.
 //
 // Generated empirically (J/K rounds, Dec 2026): the gateway only serves
-// free-tier models requests that look like a REAL OpenCode CLI agent call,
-// and whose session id was created by a real CLI run for this account (the
-// gateway keeps a persistent registry of CLI-created sessions; unknown
-// session ids are rejected with a misleading "FreeUsageLimitError" 429).
+// free-tier models requests that look like a REAL OpenCode CLI agent call.
+// The session id must use opencode's mint format (see sessions.js / mint.js:
+// descending ses_ ids with a plausible embedded timestamp); structurally
+// invalid ids earn a misleading "FreeUsageLimitError" 429. Freshly minted
+// ids are accepted — there is no per-account session registry (probed live).
 //
 // v2.0: KEYLESS. Live probe (Dec 2026) confirmed the gateway authenticates
 // by client identity only — a keyless request with these headers + a real

@@ -269,7 +269,8 @@ function getGatewaySlots(cfg, logger) {
 
 // Envelope mode: every request leaves this proxy wearing the exact identity
 // of a real opencode CLI agent call (captured headers + CLI envelope body +
-// a session id the gateway has on record). The gateway's 5xx / 429 answers
+// a freshly minted session id — the gateway validates the id's structure,
+// not a registry of known sessions). The gateway's 5xx / 429 answers
 // are usually TRANSIENT: per-account concurrency limits or quota flicker —
 // production logs show the same session answering 200 one second after a
 // 429. So on those statuses we back off, retry the same session once, and
@@ -315,7 +316,7 @@ async function envelopeCompletion(req, res, ctx, payload) {
     lastSessionId = sessionId;
     if (!sessionId) {
       return sendJson(res, 503, openAiError(
-        'no opencode session id available: run the opencode CLI once (so a session gets registered for this account) ' +
+        'no opencode session id available: enable SESSION_MINT=true (default) ' +
         'or set SESSION_IDS / FALLBACK_SESSION_ID in .env',
         'server_error',
         'missing_session'

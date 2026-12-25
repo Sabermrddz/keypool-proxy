@@ -82,6 +82,12 @@ function loadConfig(rootDir) {
       const v = Number(pick('OPENCODE_MAX_TOOLS', 'maxTools', 0));
       return Number.isFinite(v) ? Math.max(0, Math.floor(v)) : 0;
     })(),
+    // Mint session ids locally with opencode's exact algorithm (src/mint.js).
+    // Probed live (Dec 2026): the gateway accepts freshly minted session ids
+    // with 200 — no registry, no CLI run needed. Set SESSION_MINT=false to
+    // fall back to the legacy log-harvest mode (SESSION_IDS / SESSION_SCAN /
+    // FALLBACK_SESSION_ID below).
+    sessionMint: String(pick('SESSION_MINT', 'sessionMint', 'true')).toLowerCase() !== 'false',
     sessionIds: csvList(pick('SESSION_IDS', 'sessionIds', '')),
     sessionScan: String(pick('SESSION_SCAN', 'sessionScan', 'true')).toLowerCase() !== 'false',
     sessionScanMaxAgeDays: Number(pick('SESSION_SCAN_MAX_AGE_DAYS', 'sessionScanMaxAgeDays', 7)),

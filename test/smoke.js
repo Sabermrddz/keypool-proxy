@@ -8,10 +8,12 @@
 //   2. envelope mode: CLI identity headers + CLI envelope body upstream,
 //      stream forced to true, client system prompt appended, SSE re-aggregated
 //      into a JSON completion for stream:false clients
-//   3. session rotation: a 429 on one session id retries with another
+//   3. session rotation: a 429 backs off, retries the same session, then rotates
 //   4. quota preservation: when every session is refused, the real gateway
 //      error is relayed (not swallowed)
 //   5. stream:true clients get the raw SSE relayed
+//   6. mint mode: with no pinned/harvested ids the proxy mints fresh
+//      opencode-format session ids (and message request ids) locally
 
 const http = require('http');
 const assert = require('assert');
@@ -27,12 +29,15 @@ process.env.DEFAULT_MODEL = 'deepseek-v4.1-flash-free';
 process.env.OPENCODE_API_KEY = '';
 process.env.SESSION_IDS = 'ses_bad,ses_good';
 process.env.SESSION_SCAN = 'false';
+// Sections 1-5 run in legacy pinned mode (mint off) so "every session refused"
+// stays deterministic; section 6 flips minting on.
+process.env.SESSION_MINT = 'false';
 process.env.FALLBACK_SESSION_ID = 'ses_fallback';
 process.env.SESSION_ROTATE_RETRIES = '3';
 process.env.MODELS_CACHE_SECONDS = '300';
 
 const AUTH = { Authorization: 'Bearer smoke-test-key' };
-const state = { rejectSessions: new Set(), calls: [] };
+const state = { rejectSessions: new Set(), rejectFirstN: 0, calls: [] };
 
 function json(res, status, value) {
   const body = JSON.stringify(value);
@@ -64,6 +69,13 @@ async function startMockGateway() {
       const body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
       const call = { headers: req.headers, body };
       state.calls.push(call);
+
+      // Refuse the next N chat calls unconditionally (session-agnostic 429):
+      // used to exercise session rotation without knowing the minted ids.
+      if (state.rejectFirstN > 0) {
+        state.rejectFirstN--;
+        return json(res, 429, { _tag: 'FreeUsageLimitError', error: { type: 'FreeUsageLimitError', message: 'free usage limit reached' } });
+      }
 
       // The real gateway only admits streaming calls.
       if (body.stream !== true) {
@@ -157,12 +169,13 @@ const chat = (base, payload) => requestJson(base, '/v1/chat/completions', {
       assert.equal(r.status, 200, 'rotated past 429 and succeeded: ' + JSON.stringify(r.body));
       assert.equal(r.body.choices[0].message.content, 'Hello from mock');
       assert.equal(r.body.choices[0].finish_reason, 'stop');
-      assert.equal(state.calls.length, 2, 'one refused attempt + one retry');
+      assert.equal(state.calls.length, 3, 'same-session retry then rotation');
       assert.equal(state.calls[0].headers['x-opencode-session'], 'ses_bad');
-      assert.equal(state.calls[1].headers['x-opencode-session'], 'ses_good');
-      ok('429 on a session rotates to another session and retries');
+      assert.equal(state.calls[1].headers['x-opencode-session'], 'ses_bad', 'first retry reuses the same session');
+      assert.equal(state.calls[2].headers['x-opencode-session'], 'ses_good', 'then rotates to the next session');
+      ok('429 backs off, retries the same session, then rotates and succeeds');
 
-      const call = state.calls[1];
+      const call = state.calls[2];
       assert.ok(String(call.headers['user-agent']).startsWith('opencode/'), 'CLI user-agent');
       assert.equal(call.headers['x-opencode-client'], 'cli');
       assert.ok(call.headers['x-opencode-request'].startsWith('msg_'));
@@ -207,6 +220,46 @@ const chat = (base, payload) => requestJson(base, '/v1/chat/completions', {
       const r = await chat(base, { messages: [] });
       assert.equal(r.status, 400);
       ok('invalid requests rejected locally');
+    }
+
+    // 6. mint mode: no pinned/harvested ids -> proxy mints ids itself -------
+    {
+      process.env.SESSION_IDS = '';
+      process.env.SESSION_MINT = 'true';
+      process.env.SESSION_SCAN = 'false';
+      process.env.FALLBACK_SESSION_ID = '';
+      delete require.cache[require.resolve('../src/config')];
+      const p2 = await startProxy(gatewayPort);
+      try {
+        // opencode id format: prefix + hex12 + base62(14). The hex12 counter
+        // is not asserted: it is a shared per-ms sequence, so an id minted
+        // right after another one in the same millisecond carries counter > 1
+        // (sessions normally end "ffe", messages "001" — gateway acceptance
+        // of the exact counter-1 forms was proven live in tools/probe-mint*.js).
+        const sesRe = /^ses_[0-9a-f]{12}[0-9A-Za-z]{14}$/;
+        const msgRe = /^msg_[0-9a-f]{12}[0-9A-Za-z]{14}$/;
+        state.calls.length = 0;
+        state.rejectFirstN = 2; // refuse first two gateway calls -> same-session retry, then rotate to a NEW minted id
+        const r = await chat(p2.base, { model: 'deepseek-v4.1-flash-free', stream: false, messages: [{ role: 'user', content: 'hi' }] });
+        assert.equal(r.status, 200, 'minted sessions accepted, rotation succeeded: ' + JSON.stringify(r.body));
+        assert.equal(state.calls.length, 3, 'same-session retry then rotation');
+        const s0 = state.calls[0].headers['x-opencode-session'];
+        const s1 = state.calls[1].headers['x-opencode-session'];
+        const s2 = state.calls[2].headers['x-opencode-session'];
+        assert.ok(sesRe.test(s0), 'first session id is opencode mint format: ' + s0);
+        assert.ok(sesRe.test(s1), 'rotated session id is opencode mint format: ' + s1);
+        assert.ok(sesRe.test(s2), 'rotated session id is opencode mint format: ' + s2);
+        assert.equal(s1, s0, 'first retry reuses the same minted id');
+        assert.notEqual(s2, s0, 'rotation mints a different session id');
+        assert.equal(state.calls[0].headers['x-opencode-session-id'], s0, 'session id headers agree');
+        assert.ok(msgRe.test(state.calls[0].headers['x-opencode-request']), 'request id is minted msg format: ' + state.calls[0].headers['x-opencode-request']);
+        const st = await requestJson(p2.base, '/status');
+        assert.equal(st.body.sessions.mode, 'mint', 'pool reports mint mode');
+        assert.ok(st.body.sessions.minted >= 2, 'pool counted its mints');
+        ok('mint mode: fresh opencode-format session ids + minted request ids + rotate-on-429');
+      } finally {
+        p2.server.close();
+      }
     }
 
     console.log(`\nsmoke: ${passed} checks passed`);

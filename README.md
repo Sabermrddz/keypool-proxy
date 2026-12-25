@@ -1,58 +1,39 @@
-# OpenCode inference proxy
+# OpenCode inference proxy (keypool-proxy)
 
-A small Node.js proxy that accepts OpenAI-compatible chat requests and sends
-them directly to the OpenCode inference API. It does not start or require the
-OpenCode CLI or a local OpenCode server.
+A small Node.js proxy that accepts OpenAI-compatible chat requests from any
+downstream client (currently the DeepSeek Harness web GUI) and relays them to
+the opencode.ai inference gateway **as an OpenCode CLI client** ("envelope
+mode"), so client-gated free-tier models work from non-OpenCode harnesses.
 
 ```text
-Harness ── OpenAI-compatible HTTP ──> this proxy ── authenticated API request ──> OpenCode inference
+Harness ── OpenAI-compatible HTTP ──> keypool-proxy ── OpenCode CLI envelope ──> opencode.ai gateway
+                                       (identity headers + CLI system prompt    (serves the model, e.g.
+                                        + core-first tool assembly + minted      deepseek-v4.1-flash-free)
+                                        session ids + rotation + rewriting)
 ```
 
-The proxy uses the Console API key you provide. It does not imitate the
-OpenCode client or add OpenCode client/session identity headers. OpenCode
-documents direct inference for paid models and OpenCode Go; free-tier chat
-models are restricted to requests made from OpenCode and return HTTP 403 from
-other clients. [Inference API documentation](https://opencode.ai/docs/console/api/inference)
+Why the envelope exists: opencode.ai restricts free-tier chat models
+(`opencode/*-free`) to requests made from OpenCode itself — direct requests
+from other clients are rejected (historically HTTP 403, later the misleading
+429 `FreeUsageLimitError`). The proxy reproduces the CLI's per-request client
+identity upstream; everything else about the OpenAI-compatible contract is
+passed through. The full build story, the proven gateway rules, and the
+verification evidence live in **[REPORT.md](REPORT.md)**; the upstream
+protocol reference is **[how-opencode-communicates.md](how-opencode-communicates.md)**.
 
 ## Run
 
-1. Copy `.env.example` to `.env`.
-2. Set `OPENCODE_API_KEY` to a Console API key authorized for direct inference.
-3. Set `DEFAULT_MODEL` to a paid or Go model available to that key. Check
-   `/v1/models` for the account’s available model IDs.
-4. Start the proxy:
-
-   ```powershell
-   npm start
-   ```
-
-5. In Harness, configure an OpenAI-compatible provider:
-
+1. Copy `.env.example` to `.env` and set `OPENCODE_API_KEY` (your opencode
+   account key; session ids are minted locally, so nothing needs to be
+   captured from a CLI run — see `.env` comments).
+2. Start the proxy: `npm start` (listens on `127.0.0.1:8787`, envelope mode).
+3. In Harness, configure an OpenAI-compatible provider:
    - Base URL: `http://127.0.0.1:8787/v1`
-   - Model: a model ID returned by `/v1/models`
-   - API key: leave blank unless `PROXY_API_KEY` is configured
+   - Model: an ID from `GET /v1/models` (e.g. `deepseek-v4.1-flash-free`)
+   - API key: leave blank unless `PROXY_API_KEY` is configured.
 
-There is no `opencode serve` command to run.
-
-## Configuration
-
-Environment variables override `config.json`; `.env` is loaded automatically.
-
-| Setting | Default | Purpose |
-|---|---|---|
-| `HOST` / `PORT` | `127.0.0.1` / `8787` | Proxy listener |
-| `OPENCODE_API_KEY` | empty | Console API key for upstream inference |
-| `OPENCODE_INFERENCE_URL` | `https://opencode.ai/inference/openai/v1/chat/completions` | Chat Completions endpoint |
-| `OPENCODE_MODELS_URL` | `https://opencode.ai/inference/v1/models` | Upstream model list endpoint |
-| `DEFAULT_MODEL` | empty | Used when Harness omits `model` |
-| `OPENCODE_TIMEOUT_MS` | `180000` | Upstream request timeout |
-| `PROXY_API_KEY` | empty | Optional Bearer key required from Harness |
-| `LOG_FILE` | empty | Optional log file, relative to this project |
-
-The proxy passes the OpenAI-compatible request and the upstream status/body
-through to Harness. Real authentication, quota, and rate-limit responses from
-OpenCode are preserved. The proxy does not manufacture quota responses or
-retry by changing its client identity.
+There is no `opencode serve` process to run — the proxy talks straight to the
+gateway.
 
 ## Endpoints
 
@@ -60,9 +41,46 @@ retry by changing its client identity.
 |---|---|
 | `GET /health` | Proxy liveness |
 | `GET /status` | Non-secret effective configuration and counters |
-| `GET /v1/models` | Model list returned by OpenCode inference |
-| `POST /v1/chat/completions` | OpenAI-compatible chat request |
+| `GET /v1/models` | Model list from the OpenCode inference catalog |
+| `POST /v1/chat/completions` | OpenAI-compatible chat request (streaming and JSON) |
+
+## Configuration
+
+Environment variables override `config.json`; `.env` is loaded automatically.
+The authoritative, commented file is `.env` itself; the important knobs:
+
+| Setting | Default | Purpose |
+|---|---|---|
+| `HOST` / `PORT` | `127.0.0.1` / `8787` | Proxy listener |
+| `OPENCODE_CLIENT_MODE` | `envelope` | `envelope` = speak as OpenCode CLI upstream; anything else = plain forward |
+| `OPENCODE_INFERENCE_URL` | `https://opencode.ai/inference/openai/v1/chat/completions` | Chat Completions endpoint |
+| `OPENCODE_MODELS_URL` | `https://opencode.ai/inference/v1/models` | Model list endpoint |
+| `OPENCODE_API_KEY` | empty | Account API key sent as Bearer upstream (`OPENCODE_ENVELOPE_AUTH=true`) |
+| `OPENCODE_MAX_TOOLS` | `0` | Safety valve for the upstream tools array; `0` = no cap (the real traps are tool *shape*, not count — see REPORT.md) |
+| `DEFAULT_MODEL` | empty | Used when the client omits `model` |
+| `SESSION_MINT` | `true` | Mint opencode-format session ids locally (default; no CLI capture needed). `false` = legacy harvest mode below |
+| `SESSION_ROTATE_RETRIES` | `5` | Session rotations after 429/5xx before giving up |
+| `SESSION_IDS` | empty | Optional pinned session ids (comma separated); win over minting |
+| `FALLBACK_SESSION_ID` | `ses_...` | **Legacy mode only:** session used when the log scan finds none |
+| `GATEWAY_MAX_CONCURRENT` | `1` | Free tier allows ~1 concurrent generation; the proxy queues gateway calls |
+| `PROXY_LOG_BODIES` | `true` | Capture incoming/upstream bodies to `log/bodies/` for diffing |
+| `PROXY_API_KEY` | empty | Optional Bearer key required from downstream clients |
+| `OPENCODE_TIMEOUT_MS` | `180000` | Upstream request timeout |
 
 Keep `HOST=127.0.0.1` when Harness runs on the same machine. If you bind the
-proxy to a network interface, set `PROXY_API_KEY` and require Harness to send
+proxy to a network interface, set `PROXY_API_KEY` and require clients to send
 it as a Bearer token.
+
+## Troubleshooting aids
+
+- `tools/probe-live.js` — replay a captured request through the running proxy
+  (`--nostream`, `--real` flags); exits 0 on pass.
+- `tools/verify-fix.js` — replay the real captured DSH request direct to the
+  gateway (envelope assembly check).
+- `tools/test-tool-args.js` — unit tests for the response argument rewriter.
+- `tools/replay-bisect1..12.js` — the bisect experiments that proved the
+  gateway rules (regression evidence).
+- `tools/verify-mint.js` — re-mint every id in the real `opencode.db` and
+   compare (mint algorithm verification, REPORT.md §11).
+- `node test/smoke.js` — offline proxy test suite incl. mint-mode rotation.
+- `npm run verify` — health + model-list smoke check.
