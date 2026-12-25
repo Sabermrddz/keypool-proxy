@@ -14,6 +14,8 @@
 //   5. stream:true clients get the raw SSE relayed
 //   6. mint mode: with no pinned/harvested ids the proxy mints fresh
 //      opencode-format session ids (and message request ids) locally
+//   7. N-key rotation: quota 429s cool the current key and rotate the Bearer
+//      key (and session) across OPENCODE_API_KEYS; /status reports the pool
 
 const http = require('http');
 const assert = require('assert');
@@ -35,6 +37,9 @@ process.env.SESSION_MINT = 'false';
 process.env.FALLBACK_SESSION_ID = 'ses_fallback';
 process.env.SESSION_ROTATE_RETRIES = '3';
 process.env.MODELS_CACHE_SECONDS = '300';
+// N-key pool for section 7 (sections 1-6 run keyless: envelope auth is off,
+// so these keys are never sent there).
+process.env.OPENCODE_API_KEYS = 'key_alpha,key_beta,key_gamma';
 
 const AUTH = { Authorization: 'Bearer smoke-test-key' };
 const state = { rejectSessions: new Set(), rejectFirstN: 0, calls: [] };
@@ -259,6 +264,50 @@ const chat = (base, payload) => requestJson(base, '/v1/chat/completions', {
         ok('mint mode: fresh opencode-format session ids + minted request ids + rotate-on-429');
       } finally {
         p2.server.close();
+      }
+    }
+
+    // ---- 7. N-key rotation: quota 429s rotate Bearer keys + sessions ----
+    {
+      const { parseRetryAfter } = require('../src/keys');
+      assert.equal(parseRetryAfter('120'), 120000, 'Retry-After delta-seconds parsed');
+      assert.equal(parseRetryAfter(null), 0, 'missing Retry-After -> 0');
+      assert.equal(parseRetryAfter('garbage'), 0, 'unparseable Retry-After -> 0');
+
+      state.rejectSessions.clear();
+      state.rejectFirstN = 2; // refuse first two upstream chat calls -> third attempt lands on a fresh key
+      state.calls.length = 0;
+      // Section 6 emptied the session env for mint mode; restore pinned ids.
+      process.env.SESSION_IDS = 'ses_bad,ses_good';
+      process.env.FALLBACK_SESSION_ID = 'ses_fallback';
+      process.env.SESSION_MINT = 'false'; // deterministic pinned sessions for this section
+      process.env.SESSION_SCAN = 'false';
+      process.env.OPENCODE_ENVELOPE_AUTH = 'true'; // section 7 runs last: no reset needed
+      delete require.cache[require.resolve('../src/config')]; // config is cached across sections
+      const p3 = await startProxy(gatewayPort);
+      try {
+        const r = await chat(p3.base, {
+          model: 'deepseek-v4.1-flash-free',
+          stream: false,
+          messages: [{ role: 'user', content: 'rotate keys' }],
+        });
+        assert.equal(r.status, 200, 'request eventually succeeds on a fresh key: ' + JSON.stringify(r.body).slice(0, 200));
+        const auths = state.calls.map((c) => String(c.headers.authorization || ''));
+        const sess = state.calls.map((c) => c.headers['x-opencode-session-id']);
+        assert.deepEqual(
+          auths,
+          ['Bearer key_alpha', 'Bearer key_beta', 'Bearer key_gamma'],
+          'quota 429s rotate the Bearer key across the pool; got: ' + JSON.stringify(auths) + ' sessions: ' + JSON.stringify(sess)
+        );
+        assert.equal(sess[0], sess[1], 'attempt 2 keeps the session (transient-retry policy)');
+        assert.notEqual(sess[2], sess[0], 'attempt 3 rotates the session as well');
+        const st = await requestJson(p3.base, '/status');
+        assert.equal(st.body.apiKeys.total, 3, '/status reports the key pool');
+        assert.equal(st.body.apiKeys.bad, 0, 'no key marked bad');
+        assert.ok(st.body.apiKeys.cooling >= 1, 'quota-cooled keys are visible');
+        ok('N-key rotation: quota 429s cool keys and rotate Bearer + session; /status reports pool');
+      } finally {
+        p3.server.close();
       }
     }
 

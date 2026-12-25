@@ -3,6 +3,7 @@
 const crypto = require('crypto');
 const { buildCliHeaders, buildUpstreamBody } = require('./cli-envelope');
 const { renameToolArgs, createSseArgRewriter } = require('./tool-args');
+const { maskKey } = require('./keys');
 const bodyLogger = require('../tools/body-logger');
 
 const MAX_BODY_BYTES = 32 * 1024 * 1024;
@@ -275,9 +276,17 @@ function getGatewaySlots(cfg, logger) {
 // production logs show the same session answering 200 one second after a
 // 429. So on those statuses we back off, retry the same session once, and
 // only then rotate to another session id, instead of giving up.
+//
+// N-key rotation (src/keys.js): the free quota is charged PER ACCOUNT and
+// accounts are identified by the Bearer key, so session rotation alone
+// cannot beat a real "FreeUsageLimitError" wall. When a quota 429 hits, the
+// current key is cooled down (honouring Retry-After) and the next attempt
+// uses the next healthy key with a fresh session; the pool loops back to
+// earlier keys once their cooldowns expire. 401/403 marks a key hard-bad.
 async function envelopeCompletion(req, res, ctx, payload) {
   const { cfg, logger } = ctx;
   const pool = ctx.sessionPool;
+  const keyPool = ctx.keyPool || null;
 
   const wantedStream = payload.stream === true;
   const upstreamBody = buildUpstreamBody(payload, payload.model, {
@@ -290,6 +299,9 @@ async function envelopeCompletion(req, res, ctx, payload) {
   const maxAttempts = 1 + Math.max(0, cfg.sessionRotateRetries);
   let lastSessionId = null;
   let sameSessionRetried = false;
+  const usedKeys = new Set();   // keys already spent in THIS request (rotation prefers fresh ones)
+  let currentKey = null;        // key of the previous attempt (for swap accounting)
+  let lastError = null;         // last rotatable gateway error { status, detail } for honest relays
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     if (res.destroyed) return;
@@ -323,8 +335,38 @@ async function envelopeCompletion(req, res, ctx, payload) {
       ));
     }
 
+    // Pick this attempt's account key (N-key pool; falls back to the single
+    // OPENCODE_API_KEY, or keyless when no key is configured at all).
+    let apiKey = null;
+    if (cfg.envelopeAuth) {
+      if (keyPool && keyPool.size) {
+        apiKey = keyPool.pick(usedKeys);
+        if (apiKey && apiKey !== currentKey) { if (currentKey) keyPool.noteSwap(); currentKey = apiKey; }
+      } else if (cfg.openCodeApiKey) {
+        apiKey = cfg.openCodeApiKey;
+      }
+    }
+    if (cfg.envelopeAuth && keyPool && keyPool.size && !apiKey) {
+      // No usable key at all: every key is hard-bad, or all are cooling.
+      if (lastError && attempt > 1) {
+        return sendJson(res, lastError.status, openAiError(
+          `all ${keyPool.size} OpenCode API keys are quota-cooled or rejected; ` +
+          `last gateway error: ${lastError.detail}`,
+          'server_error',
+          'keys_exhausted'
+        ));
+      }
+      return sendJson(res, 503, openAiError(
+        'all OpenCode API keys in the pool were rejected by the gateway (401/403) ' +
+        '— check or replace OPENCODE_API_KEYS in .env',
+        'server_error',
+        'all_keys_rejected'
+      ));
+    }
+    if (apiKey && keyPool) keyPool.noteUsed(apiKey);
+
     const headers = buildCliHeaders({ sessionId });
-    if (cfg.envelopeAuth && cfg.openCodeApiKey) headers.Authorization = `Bearer ${cfg.openCodeApiKey}`;
+    if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
 
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), cfg.openCodeTimeoutMs);
@@ -365,8 +407,19 @@ async function envelopeCompletion(req, res, ctx, payload) {
     if (rotatable && attempt < maxAttempts) {
       let detail = '';
       try { detail = (await upstream.text()).slice(0, 300); } catch (_) { /* body already gone */ }
+      lastError = { status: upstream.status, detail };
+      // Quota-flavoured 429 = the account is out of free usage: cool this key
+      // down (Retry-After when the gateway sends one) so the next attempt
+      // rotates to another account key. Other rotatables (5xx, plain 429
+      // flicker) only spend the key for THIS request — no global cooldown.
+      const quotaHit = upstream.status === 429 &&
+        /FreeUsageLimit|quota|usage limit|rate.?limit/i.test(detail);
+      if (keyPool && apiKey && keyPool.size) {
+        usedKeys.add(apiKey);
+        if (quotaHit) keyPool.coolDown(apiKey, upstream.headers.get('retry-after'));
+      }
       logger.warn(
-        `gateway returned HTTP ${upstream.status} for session ${sessionId} ` +
+        `gateway returned HTTP ${upstream.status} for session ${sessionId} key=${apiKey ? maskKey(apiKey) : 'none'} ` +
         `(attempt ${attempt}/${maxAttempts}) — transient gateway limit; will back off and retry ` +
         `(same session first, then rotate). detail: ${detail}`
       );
@@ -408,10 +461,13 @@ async function envelopeCompletion(req, res, ctx, payload) {
       } else {
         // Non-rotatable error (or retries exhausted): preserve the real body
         // so the downstream client sees the actual gateway error.
+        if (keyPool && apiKey && (upstream.status === 401 || upstream.status === 403)) {
+          keyPool.markBad(apiKey, upstream.status);
+        }
         const text = await upstream.text().catch(() => '');
         relayHeaders(upstream, res);
         res.writeHead(upstream.status, { 'Content-Type': upstream.headers.get('content-type') || 'application/json' });
-        logger.warn(`OpenCode envelope request failed: model=${payload.model} session=${sessionId} status=${upstream.status} detail=${text.slice(0, 300)}`);
+        logger.warn(`OpenCode envelope request failed: model=${payload.model} session=${sessionId} key=${apiKey ? maskKey(apiKey) : 'none'} status=${upstream.status} detail=${text.slice(0, 300)}`);
         res.end(text);
       }
     } catch (err) {

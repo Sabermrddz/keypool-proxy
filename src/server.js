@@ -6,10 +6,11 @@ const { loadConfig } = require('./config');
 const { createLogger } = require('./logger');
 const { handleChatCompletion, handleModelList } = require('./proxy');
 const { SessionPool } = require('./sessions');
+const { KeyPool } = require('./keys');
 const { ModelsCache } = require('./models');
 
 const ROOT = path.resolve(__dirname, '..');
-const VERSION = '5.0.0';
+const VERSION = '5.1.0';
 
 function matchesApiKey(req, expected) {
   if (!expected) return true;
@@ -37,10 +38,13 @@ function main() {
   // Envelope mode needs a session pool (minted opencode session ids) and a
   // model-list cache. In passthrough mode they are simply unused.
   const sessionPool = cfg.clientMode === 'envelope' ? new SessionPool(cfg, logger) : null;
+  // N-key account pool: quota errors rotate Bearer keys (src/keys.js).
+  // Passthrough mode stays single-key (v4 behavior).
+  const keyPool = cfg.clientMode === 'envelope' ? new KeyPool(cfg, logger) : null;
   const modelsCache = new ModelsCache({ ...cfg, modelsUrl: cfg.openCodeModelsUrl }, logger);
   if (cfg.clientMode === 'envelope') modelsCache.start();
 
-  const ctx = { cfg, logger, sessionPool, modelsCache };
+  const ctx = { cfg, logger, sessionPool, keyPool, modelsCache };
 
   const server = http.createServer(async (req, res) => {
     const url = (req.url || '/').split('?')[0];
@@ -59,6 +63,7 @@ function main() {
           inferenceEndpoint: cfg.openCodeInferenceUrl,
           defaultModel: cfg.defaultModel || null,
           sessions: sessionPool ? sessionPool.snapshot() : null,
+          apiKeys: keyPool ? keyPool.snapshot() : null,
           modelsCached: modelsCache.lastError ? null : undefined,
           modelListError: modelsCache.lastError,
           requests: stats.requests,

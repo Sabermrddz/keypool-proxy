@@ -43,6 +43,13 @@ function loadConfig(rootDir) {
   )).replace(/\/+$/, '');
   const defaultModel = String(pick('DEFAULT_MODEL', 'defaultModel', ''));
   const clientMode = String(pick('OPENCODE_CLIENT_MODE', 'clientMode', 'envelope')).toLowerCase();
+  const openCodeApiKey = String(pick('OPENCODE_API_KEY', 'openCodeApiKey', ''));
+  // N-key pool: OPENCODE_API_KEYS=k1,k2,k3 (comma-separated). Falls back to
+  // the single OPENCODE_API_KEY, so one-key setups keep working unchanged.
+  // Quota errors (FreeUsageLimitError 429) rotate through the pool; see
+  // src/keys.js.
+  const apiKeysRaw = csvList(pick('OPENCODE_API_KEYS', 'apiKeys', ''));
+  const apiKeys = apiKeysRaw.length ? apiKeysRaw : (openCodeApiKey ? [openCodeApiKey] : []);
 
   return {
     rootDir,
@@ -54,7 +61,10 @@ function loadConfig(rootDir) {
       'openCodeModelsUrl',
       'https://opencode.ai/inference/v1/models'
     )).replace(/\/+$/, ''),
-    openCodeApiKey: String(process.env.OPENCODE_API_KEY || ''),
+    openCodeApiKey,
+    apiKeys,
+    // Default quota cooldown for a key when the gateway sends no Retry-After.
+    keyCooldownMs: Math.max(5, Number(pick('OPENCODE_KEY_COOLDOWN_MS', 'keyCooldownMs', 60)) || 60) * 1000,
     defaultModel,
     openCodeTimeoutMs: Math.max(1000, Number(pick('OPENCODE_TIMEOUT_MS', 'openCodeTimeoutMs', 180000))),
     proxyApiKey: String(pick('PROXY_API_KEY', 'proxyApiKey', '')),

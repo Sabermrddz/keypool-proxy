@@ -29,6 +29,9 @@ HOW TO USE
 WHAT YOU CAN EDIT IN config.bat
 -------------------------------
   OPENCODE_API_KEY     your key (required)
+  OPENCODE_API_KEYS    optional extra keys (comma separated) for quota
+                       failover: when one account hits its free limit, the
+                       proxy cools it down and rotates to the next key
   HOST / PORT          where the local server listens
   DEFAULT_MODEL        model used when the client names none
   SESSION_MINT         leave unset for the default: session ids are

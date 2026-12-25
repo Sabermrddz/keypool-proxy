@@ -9,6 +9,13 @@ rem --- The gateway rejects keyless requests with a misleading 429,
 rem --- verified by live test on 2026-12-25.  This one is mandatory.
 set "OPENCODE_API_KEY="
 
+rem --- Optional: more account keys for quota failover -------------------
+rem --- Comma separated; takes precedence over OPENCODE_API_KEY above.
+rem --- A quota 429 cools the used key (default 60s) and the next attempt
+rem --- rotates to the next key; 401/403 marks a key permanently bad.
+rem --- Leave empty to run with the single key above.
+rem set "OPENCODE_API_KEYS="
+
 rem --- Where the local server listens ----------------------------------
 set "HOST=127.0.0.1"
 set "PORT=8787"

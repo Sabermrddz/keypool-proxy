@@ -24,11 +24,12 @@ if errorlevel 1 (
     exit /b 1
 )
 
-if "%OPENCODE_API_KEY%"=="" (
-    echo [WARNING] OPENCODE_API_KEY is empty in config.bat.
+if "%OPENCODE_API_KEY%"=="" if "%OPENCODE_API_KEYS%"=="" (
+    echo [WARNING] No OpenCode API key is set in config.bat
+    echo           ^(OPENCODE_API_KEY or OPENCODE_API_KEYS^).
     echo           The opencode gateway rejects keyless requests
     echo           ^(verified: 429 even with a perfect CLI shape^).
-    echo           Open config.bat in Notepad, paste your oc_sk_ key,
+    echo           Open config.bat in Notepad, paste your oc_sk_ key(s^),
     echo           save, and run start.bat again.
     echo.
 )

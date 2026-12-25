@@ -56,6 +56,8 @@ The authoritative, commented file is `.env` itself; the important knobs:
 | `OPENCODE_INFERENCE_URL` | `https://opencode.ai/inference/openai/v1/chat/completions` | Chat Completions endpoint |
 | `OPENCODE_MODELS_URL` | `https://opencode.ai/inference/v1/models` | Model list endpoint |
 | `OPENCODE_API_KEY` | empty | Account API key sent as Bearer upstream (`OPENCODE_ENVELOPE_AUTH=true`) |
+| `OPENCODE_API_KEYS` | empty | Comma-separated pool of account keys; takes precedence over `OPENCODE_API_KEY`. Quota 429s cool the used key and rotate to the next; 401/403 marks a key bad (see Key rotation below) |
+| `OPENCODE_KEY_COOLDOWN_MS` | `60` | Cooldown (seconds) applied to a quota-cooled key when the gateway sends no `Retry-After` |
 | `OPENCODE_MAX_TOOLS` | `0` | Safety valve for the upstream tools array; `0` = no cap (the real traps are tool *shape*, not count — see REPORT.md) |
 | `DEFAULT_MODEL` | empty | Used when the client omits `model` |
 | `SESSION_MINT` | `true` | Mint opencode-format session ids locally (default; no CLI capture needed). `false` = legacy harvest mode below |
@@ -71,6 +73,31 @@ Keep `HOST=127.0.0.1` when Harness runs on the same machine. If you bind the
 proxy to a network interface, set `PROXY_API_KEY` and require clients to send
 it as a Bearer token.
 
+## Key rotation (N accounts)
+
+Free-tier quota is charged **per account**, and an account is identified by
+its API key — session-id rotation alone cannot beat a real quota wall. With
+several opencode accounts, list their keys comma-separated in
+`OPENCODE_API_KEYS` (or `apiKeys` in `config.json`):
+
+- Every upstream attempt sends one key as Bearer. A quota-flavoured 429
+  (`FreeUsageLimitError`) cools that key down (default 60s — the gateway's
+  `Retry-After` header wins when present, capped at 1h) and the next attempt
+  rotates to the next key, with a fresh session id (keys and sessions are
+  independent).
+- 401/403 (revoked or typo'd key) marks a key permanently bad: it is skipped
+  until restart.
+- When a request has tried every key, the pool loops back (non-bad keys
+  first); only when **all** keys are bad does the proxy answer 503
+  `keys_exhausted` instead of burning attempts on rejected keys.
+- Cooldowns are time-based and expire on their own — the pool recovers
+  without a restart and naturally cycles 1..N..1.
+- `GET /status` reports the pool as `apiKeys: { total, usable, cooling, bad,
+  swaps, masked }` — keys are masked (`first8***last4`), never exposed whole.
+
+A single `OPENCODE_API_KEY` keeps working exactly as before (a 1-key pool is
+a no-op: the same key is retried, as in earlier versions).
+
 ## Troubleshooting aids
 
 - `tools/probe-live.js` — replay a captured request through the running proxy
@@ -82,5 +109,6 @@ it as a Bearer token.
   gateway rules (regression evidence).
 - `tools/verify-mint.js` — re-mint every id in the real `opencode.db` and
    compare (mint algorithm verification, REPORT.md §11).
-- `node test/smoke.js` — offline proxy test suite incl. mint-mode rotation.
+- `node test/smoke.js` — offline proxy test suite incl. mint-mode and N-key
+  rotation.
 - `npm run verify` — health + model-list smoke check.
