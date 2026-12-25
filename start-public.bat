@@ -44,7 +44,7 @@ timeout /t 2 /nobreak >nul
 
 echo.
 echo Opening public tunnel to port %PORT% ...
-echo ngrok prints the public URL below ^(https://....ngrok-free.app^).
+echo ngrok prints the public URL below ^(https://....ngrok-free.dev^).
 echo Share that URL - clients also need your PROXY_API_KEY from .env
 echo as their Bearer token. Ctrl+C here closes the tunnel only.
 echo.

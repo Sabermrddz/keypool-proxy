@@ -102,7 +102,7 @@ a no-op: the same key is retried, as in earlier versions).
 
 To let other people use the proxy over the internet, run **`start-public.bat`**
 — it starts the proxy and an [ngrok](https://ngrok.com) tunnel, then prints a
-public `https://<...>.ngrok-free.app` URL. One-time setup per machine:
+public `https://<...>.ngrok-free.dev` URL. One-time setup per machine:
 
 1. Put `ngrok.exe` (from <https://ngrok.com/download>) into the `bin/` folder.
 2. Sign up free at ngrok.com, then register your token once:
