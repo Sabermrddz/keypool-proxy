@@ -3,16 +3,20 @@ setlocal EnableExtensions
 cd /d "%~dp0"
 title keypool-proxy (bat version - public)
 
-rem --- load your settings (edit config.bat, not this file) ---
-call config.bat
+rem --- load your settings from config.txt (plain NAME=value lines;
+rem --- # starts a comment; an EMPTY value stays unset so the .env
+rem --- fallback below can fill it)
+if exist config.txt (
+    for /f "tokens=1,* eol=# delims==" %%a in ('type config.txt') do if not "%%b"=="" set "%%a=%%b"
+)
 
 rem --- safety defaults if a line was accidentally deleted ---
 if "%HOST%"=="" set "HOST=127.0.0.1"
 if "%PORT%"=="" set "PORT=8787"
 
-rem --- fill any value left EMPTY in config.bat from the main project's
+rem --- fill any value left EMPTY in config.txt from the main project's
 rem --- .env (repo root), so both launchers behave the same.  A value set
-rem --- in config.bat always wins (an empty "set" undefines the variable,
+rem --- in config.txt always wins (empty lines never define the variable,
 rem --- which is what "if not defined" tests).
 if exist "..\.env" (
     for /f "tokens=1,* delims==" %%a in ('findstr /b /c:"OPENCODE_API_KEY=" "..\.env" 2^>nul') do if not defined OPENCODE_API_KEY set "OPENCODE_API_KEY=%%b"
@@ -35,7 +39,7 @@ if errorlevel 1 (
 )
 
 if "%OPENCODE_API_KEY%"=="" if "%OPENCODE_API_KEYS%"=="" (
-    echo [WARNING] No OpenCode API key is set in config.bat or in the
+    echo [WARNING] No OpenCode API key is set in config.txt or in the
     echo           main project's .env.  The opencode gateway rejects
     echo           keyless requests ^(verified: 429 even with a perfect
     echo           CLI shape^).  Set one and run start.bat again.
@@ -73,7 +77,7 @@ if errorlevel 1 (
 if "%PROXY_API_KEY%"=="" (
     echo [WARNING] PROXY_API_KEY is not set - the proxy is about to be
     echo           PUBLIC: anyone who finds the ngrok URL could spend
-    echo           your OpenCode quota.  Set PROXY_API_KEY in config.bat
+    echo           your OpenCode quota.  Set PROXY_API_KEY in config.txt
     echo           ^(or in the main project's .env^) before sharing it.
     echo.
 )
