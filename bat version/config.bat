@@ -2,6 +2,10 @@
 rem ======================================================================
 rem  keypool-proxy - "bat version" settings.  EDIT THIS FILE, SAVE IT,
 rem  then double-click start.bat again.  (start.bat needs no editing.)
+rem
+rem  start.bat always opens a public ngrok tunnel, and fills in any
+rem  value left EMPTY below from the main project's .env (parent
+rem  folder) when that file exists - config.bat values always win.
 rem ======================================================================
 
 rem --- REQUIRED: your OpenCode API key (starts with oc_sk_) -----------
@@ -34,7 +38,9 @@ set "SESSION_IDS="
 set "FALLBACK_SESSION_ID=ses_d5c88de14ffePZYE2Z5OpahjVO"
 
 rem --- Optional password YOUR downstream clients must send -------------
-rem --- Empty = no password (any local program may use the proxy).
+rem --- Empty = no password.  Since start.bat exposes the proxy publicly
+rem --- via ngrok, SET THIS (or let it come from the main .env): without
+rem --- it, anyone who finds the URL can spend your OpenCode quota.
 set "PROXY_API_KEY="
 
 rem --- Known-good internals (change only if you know why) --------------
