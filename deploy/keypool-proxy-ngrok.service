@@ -1,0 +1,18 @@
+[Unit]
+Description=ngrok tunnel for keypool-proxy
+After=network-online.target keypool-proxy.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=__RUN_USER__
+WorkingDirectory=__APP_DIR__
+# NGROK_AUTHTOKEN comes from .env when the installer registered it;
+# a token already saved in this user's ngrok config works too.
+EnvironmentFile=__APP_DIR__/.env
+ExecStart=__NGROK_BIN__ http ${PORT} __NGROK_URL_ARGS__
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
