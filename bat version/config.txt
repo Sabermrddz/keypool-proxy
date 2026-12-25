@@ -2,14 +2,14 @@
 #  keypool-proxy settings.  Edit this file, save it, then double-click
 #  start.bat again.  Lines look like:   NAME=value
 #  Lines starting with # are comments.  Leave a line EMPTY to use the
-#  value from the main project's .env (parent folder) instead.
+#  value from secrets.txt (this folder - private, never uploaded) instead.
 # ======================================================================
 
 # --- REQUIRED: your OpenCode API key (starts with oc_sk_) -------------
-# --- Empty here = taken from the main .env automatically.  Only set it
-# --- if the bat version should use a DIFFERENT key than the main one.
+# --- Empty here = taken from secrets.txt automatically (see the file
+# --- header).  Only set it here if you want it to OVERRIDE secrets.txt.
 # --- (Keep secrets OUT of this file - it is committed to GitHub. Put
-# ---  real keys in the parent .env, which git never uploads.)
+# ---  real keys in secrets.txt, which git never uploads.)
 OPENCODE_API_KEY=
 
 # --- Optional: more OpenCode accounts for quota failover ---------------
@@ -20,7 +20,7 @@ OPENCODE_API_KEYS=
 
 # --- Password YOUR downstream clients must send (Bearer token) ---------
 # --- Since start.bat is PUBLIC via ngrok, set this (or leave empty to
-# --- use the one from the main .env).  Without any password, anyone who
+# --- use the one from secrets.txt).  Without any password, anyone who
 # --- finds your URL can spend your OpenCode quota.
 PROXY_API_KEY=
 

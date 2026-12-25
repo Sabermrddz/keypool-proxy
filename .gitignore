@@ -2,6 +2,7 @@ node_modules/
 config.json
 *.log
 .env
+bat version/secrets.txt
 log/
 state.json
 bin/

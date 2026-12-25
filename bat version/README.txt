@@ -15,7 +15,7 @@ HOW TO USE
 
 2. Point any OpenAI-compatible client at:
         https://<your-url>.ngrok-free.dev/v1
-   with  Authorization: Bearer <your PROXY_API_KEY>
+   with  Authorization: Bearer <the PROXY_API_KEY from secrets.txt>
    (model: deepseek-v4.1-flash-free, or any free model from /v1/models;
    the bare path /chat/completions also works - v5.2.0 accepts both).
 
@@ -25,8 +25,21 @@ HOW TO USE
    claim one free static domain in the ngrok dashboard to keep it
    permanent.
 
-CHANGING SETTINGS - edit config.txt
------------------------------------
+CHANGING SETTINGS - config.txt and secrets.txt
+----------------------------------------------
+The bat version keeps its keys in its OWN private file, secrets.txt -
+it never reads the main project's .env, so it is fully independent.
+secrets.txt is listed in .gitignore, so git NEVER uploads it.
+
+Right-click secrets.txt -> Edit (Notepad) and fill in:
+
+    OPENCODE_API_KEY=oc_sk_your-own-key
+    PROXY_API_KEY=a-password-you-choose
+
+(No secrets.txt yet?  Copy secrets.example.txt, rename the copy to
+secrets.txt, and edit it.)
+
+Everything else lives in config.txt - the shared, upload-safe settings.
 Right-click config.txt -> Edit (Notepad).  Lines look like:
 
     PROXY_API_KEY=my-secret
@@ -34,18 +47,19 @@ Right-click config.txt -> Edit (Notepad).  Lines look like:
 
 Rules: NAME=value, no spaces around the =, # starts a comment.
 Save the file, then restart start.bat.  A line left EMPTY is filled
-automatically from the main project's .env (parent folder), so the
-proxy works with zero editing - only set values here when you want
-the bat version to differ from the main project.
+automatically from secrets.txt - so keep keys in secrets.txt only, and
+use config.txt for the non-secret settings you want to tune.
 
 The useful settings:
-  OPENCODE_API_KEY     your OpenCode key (required; empty = from .env)
+  OPENCODE_API_KEY     your OpenCode key (required; belongs in
+                       secrets.txt - leave it EMPTY here)
   OPENCODE_API_KEYS    extra accounts, comma separated, for quota
                        failover (one account limit-hit -> proxy cools
                        it 60s and rotates to the next)
-  PROXY_API_KEY        password YOUR clients must send.  RECOMMENDED:
-                       the tunnel is public, so without a password
-                       anyone who finds the URL can spend your quota
+  PROXY_API_KEY        password YOUR clients must send (belongs in
+                       secrets.txt).  The tunnel is public: without a
+                       password anyone who finds the URL can spend
+                       your quota
   HOST / PORT          where the local server listens
   DEFAULT_MODEL        model used when the client names none
 
@@ -61,8 +75,8 @@ whether a client password is required.
 NOTES
 -----
 - Requires Node.js on PATH (nodejs.org) and ngrok.exe + its one-time
-  free authtoken (already set up on this machine; ngrok.exe is taken
-  from the main repo's bin folder automatically).
+  free authtoken (already set up on this machine; this folder keeps
+  its OWN copy of ngrok.exe in bin\ - fully standalone).
 - The opencode free tier allows ~1 concurrent generation per account,
   so the proxy queues requests and runs them one at a time.
 - src/ and tools/body-logger.js are copies of the main project's files

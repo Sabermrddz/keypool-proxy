@@ -4,8 +4,8 @@ cd /d "%~dp0"
 title keypool-proxy (bat version - public)
 
 rem --- load your settings from config.txt (plain NAME=value lines;
-rem --- # starts a comment; an EMPTY value stays unset so the .env
-rem --- fallback below can fill it)
+rem --- # starts a comment; an EMPTY value stays unset so secrets.txt
+rem --- below can fill it)
 if exist config.txt (
     for /f "tokens=1,* eol=# delims==" %%a in ('type config.txt') do if not "%%b"=="" set "%%a=%%b"
 )
@@ -14,14 +14,16 @@ rem --- safety defaults if a line was accidentally deleted ---
 if "%HOST%"=="" set "HOST=127.0.0.1"
 if "%PORT%"=="" set "PORT=8787"
 
-rem --- fill any value left EMPTY in config.txt from the main project's
-rem --- .env (repo root), so both launchers behave the same.  A value set
-rem --- in config.txt always wins (empty lines never define the variable,
-rem --- which is what "if not defined" tests).
-if exist "..\.env" (
-    for /f "tokens=1,* delims==" %%a in ('findstr /b /c:"OPENCODE_API_KEY=" "..\.env" 2^>nul') do if not defined OPENCODE_API_KEY set "OPENCODE_API_KEY=%%b"
-    for /f "tokens=1,* delims==" %%a in ('findstr /b /c:"OPENCODE_API_KEYS=" "..\.env" 2^>nul') do if not defined OPENCODE_API_KEYS set "OPENCODE_API_KEYS=%%b"
-    for /f "tokens=1,* delims==" %%a in ('findstr /b /c:"PROXY_API_KEY=" "..\.env" 2^>nul') do if not defined PROXY_API_KEY set "PROXY_API_KEY=%%b"
+rem --- fill any value left EMPTY in config.txt from secrets.txt (this
+rem --- folder only).  The bat version is standalone: it NEVER reads the
+rem --- main project's .env.  secrets.txt is gitignored, so your keys
+rem --- stay on this PC.  A value set in config.txt always wins (empty
+rem --- lines never define the variable, which is what the tests below
+rem --- check).
+if exist secrets.txt (
+    for /f "tokens=1,* delims==" %%a in ('findstr /b /c:"OPENCODE_API_KEY=" "secrets.txt" 2^>nul') do if not defined OPENCODE_API_KEY set "OPENCODE_API_KEY=%%b"
+    for /f "tokens=1,* delims==" %%a in ('findstr /b /c:"OPENCODE_API_KEYS=" "secrets.txt" 2^>nul') do if not defined OPENCODE_API_KEYS set "OPENCODE_API_KEYS=%%b"
+    for /f "tokens=1,* delims==" %%a in ('findstr /b /c:"PROXY_API_KEY=" "secrets.txt" 2^>nul') do if not defined PROXY_API_KEY set "PROXY_API_KEY=%%b"
 )
 
 echo ==============================================
@@ -39,8 +41,8 @@ if errorlevel 1 (
 )
 
 if "%OPENCODE_API_KEY%"=="" if "%OPENCODE_API_KEYS%"=="" (
-    echo [WARNING] No OpenCode API key is set in config.txt or in the
-    echo           main project's .env.  The opencode gateway rejects
+    echo [WARNING] No OpenCode API key is set in config.txt or in
+    echo           secrets.txt.  The opencode gateway rejects
     echo           keyless requests ^(verified: 429 even with a perfect
     echo           CLI shape^).  Set one and run start.bat again.
     echo.
@@ -77,8 +79,8 @@ if errorlevel 1 (
 if "%PROXY_API_KEY%"=="" (
     echo [WARNING] PROXY_API_KEY is not set - the proxy is about to be
     echo           PUBLIC: anyone who finds the ngrok URL could spend
-    echo           your OpenCode quota.  Set PROXY_API_KEY in config.txt
-    echo           ^(or in the main project's .env^) before sharing it.
+    echo           your OpenCode quota.  Set PROXY_API_KEY in secrets.txt
+    echo           ^(copy secrets.example.txt to secrets.txt and edit it^).
     echo.
 )
 
