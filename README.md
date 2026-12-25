@@ -98,6 +98,22 @@ several opencode accounts, list their keys comma-separated in
 A single `OPENCODE_API_KEY` keeps working exactly as before (a 1-key pool is
 a no-op: the same key is retried, as in earlier versions).
 
+## Public access (ngrok)
+
+To let other people use the proxy over the internet, run **`start-public.bat`**
+— it starts the proxy and an [ngrok](https://ngrok.com) tunnel, then prints a
+public `https://<...>.ngrok-free.app` URL. One-time setup per machine:
+
+1. Put `ngrok.exe` (from <https://ngrok.com/download>) into the `bin/` folder.
+2. Sign up free at ngrok.com, then register your token once:
+   `bin\ngrok.exe config add-authtoken <token>` (the token is shown at
+   <https://dashboard.ngrok.com/get-started/your-authtoken>).
+
+**Always set `PROXY_API_KEY` in `.env` before going public** — every client
+must then send it as `Authorization: Bearer <key>`. Caveats: the free ngrok
+URL changes on every restart unless you claim a static domain (one free), and
+the free tier's ~1 concurrent generation is shared by everyone using your URL.
+
 ## Troubleshooting aids
 
 - `tools/probe-live.js` — replay a captured request through the running proxy
