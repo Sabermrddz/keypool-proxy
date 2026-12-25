@@ -8,6 +8,8 @@
 # --- REQUIRED: your OpenCode API key (starts with oc_sk_) -------------
 # --- Empty here = taken from the main .env automatically.  Only set it
 # --- if the bat version should use a DIFFERENT key than the main one.
+# --- (Keep secrets OUT of this file - it is committed to GitHub. Put
+# ---  real keys in the parent .env, which git never uploads.)
 OPENCODE_API_KEY=
 
 # --- Optional: more OpenCode accounts for quota failover ---------------
