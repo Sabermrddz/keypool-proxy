@@ -158,6 +158,20 @@ const chat = (base, payload) => requestJson(base, '/v1/chat/completions', {
       assert.ok(ids.includes('deepseek-v4.1-flash-free'), 'free model listed');
       ok('model list served from cache');
     }
+    {
+      const r = await requestJson(base, '/models', { headers: AUTH });
+      assert.equal(r.status, 200);
+      ok('bare /models path accepted (no /v1 prefix)');
+    }
+    {
+      const r = await fetch(base + '/chat/completions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}',
+      });
+      assert.equal(r.status, 401);
+      ok('bare /chat/completions route exists (auth enforced)');
+    }
 
     // 2. envelope mode, stream:false, session rotation ----------------------
     {

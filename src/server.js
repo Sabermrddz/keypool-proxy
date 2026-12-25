@@ -10,7 +10,7 @@ const { KeyPool } = require('./keys');
 const { ModelsCache } = require('./models');
 
 const ROOT = path.resolve(__dirname, '..');
-const VERSION = '5.1.0';
+const VERSION = '5.2.0';
 
 function matchesApiKey(req, expected) {
   if (!expected) return true;
@@ -72,7 +72,13 @@ function main() {
         });
       }
 
-      if ((req.method === 'GET' && url === '/v1/models') || (req.method === 'POST' && url === '/v1/chat/completions')) {
+      // Accept both the canonical /v1/* paths and the bare paths: some
+      // clients are configured with the host root as their base URL and
+      // then append /chat/completions directly (public ngrok users hit
+      // this constantly).
+      const isModels = req.method === 'GET' && (url === '/v1/models' || url === '/models');
+      const isChat = req.method === 'POST' && (url === '/v1/chat/completions' || url === '/chat/completions');
+      if (isModels || isChat) {
         if (!matchesApiKey(req, cfg.proxyApiKey)) {
           return sendJson(res, 401, {
             error: { message: 'invalid proxy API key', type: 'authentication_error', code: 'invalid_api_key', param: null },
