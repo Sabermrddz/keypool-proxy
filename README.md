@@ -35,6 +35,9 @@ protocol reference is **[how-opencode-communicates.md](how-opencode-communicates
 There is no `opencode serve` process to run — the proxy talks straight to the
 gateway.
 
+To host it publicly (Heroku deploy checklist included), see
+**[HEROKU.md](HEROKU.md)**.
+
 ## Endpoints
 
 | Route | Purpose |

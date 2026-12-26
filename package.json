@@ -1,6 +1,6 @@
 {
   "name": "opencode-inference-proxy",
-  "version": "4.0.0",
+  "version": "5.2.0",
   "description": "OpenAI-compatible proxy for direct OpenCode inference API requests",
   "main": "src/server.js",
   "scripts": {
