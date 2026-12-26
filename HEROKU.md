@@ -96,3 +96,15 @@ public. The file is now untracked and gitignored, **but the key still exists in
 old git history — rotate it** in your OpenCode account and put the new key in
 the Heroku config var (and local `.env`). After rotation, the copy in history is
 dead and harmless.
+## Live deployment
+
+- **App**: `keypool-proxy` (Heroku account `sabermrddz@gmail.com`)
+- **Endpoint**: https://keypool-proxy-7a1527b15b1c.herokuapp.com
+- **Dyno**: 1x web, Basic (Standard-1X) - `heroku ps` shows `web (Basic)`
+- **Deployed**: 2026-12-26, Node 26.15.1 (Heroku-24 stack), release v4
+- **Config vars** (set via `heroku config:set`): `HOST=0.0.0.0`,
+  `OPENCODE_ENVELOPE_AUTH=true`, `OPENCODE_API_KEYS=<5-key comma list>`,
+  `DEFAULT_MODEL=deepseek-v4.1-flash-free`, `SESSION_ROTATE_RETRIES=5`,
+  `PROXY_API_KEY=<client Bearer key>` (kept out of this file on purpose)
+- **Redeploy**: `git push heroku main` from this directory
+- **Logs**: `heroku logs -a keypool-proxy -t`
