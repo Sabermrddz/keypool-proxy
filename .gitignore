@@ -7,3 +7,4 @@ state.json
 bin/
 tools/oc-capture-full.json
 workspace_manifest.json
+.env.bak-*

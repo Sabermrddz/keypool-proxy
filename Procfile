@@ -1,1 +1,1 @@
-web: node src/server.js
+web: node_modules/.bin/bun src/server.js

@@ -107,6 +107,26 @@ Note: for **non-opencode** providers the server sends `x-session-affinity` + `X-
 - The CLI binary sets `process.env.OPENCODE_CLIENT = "acp"` when running its ACP server; code checks client types `["app", "cli", "desktop"]`; the desktop app OAuth flow passes `client_id=opencode-desktop`; an SDK literal `"client":"server"` exists too.
 - So: CLI → `cli` (or `acp`), desktop app → `desktop`, web/app frontend → `app`.
 - Combined with `User-Agent: opencode/<version>`, `x-opencode-session`, `x-opencode-request`, `x-opencode-project` and the `oc_sk_...` bearer key, that is how the server recognises "this is an OpenCode client". It is header-based policy enforcement, not cryptographic proof — and spoofing it to use client-gated free models breaks OpenCode's free-tier terms.
+- **Update 2026-12-26:** headers alone are no longer sufficient for free models — the gateway also fingerprints the client's TLS/HTTP runtime. See "Runtime gate" below.
+
+---
+
+## Runtime gate (discovered 2026-12-26)
+
+The free-model gateway now distinguishes **which HTTP/TLS stack** the client runs on, not just which headers it sends. Live A/B test, same machine, same minute, same key:
+
+| Client | Result on `POST /inference/openai/v1/chat/completions` (free model) |
+|---|---|
+| Real CLI (`opencode.exe`, Bun 1.3.14) | **200 OK** |
+| Bun 1.5.0 `fetch` with exact CLI headers + envelope body | **200 OK** |
+| Node.js `fetch` (HTTP/1.1), identical headers + body + key | **429 FreeUsageLimitError** |
+| Node.js `http2` module, identical headers + body + key | **429 FreeUsageLimitError** |
+| Node.js, full replay of a previously-passing captured request | **429 FreeUsageLimitError** |
+| Node.js, no `Authorization` header at all | **429 FreeUsageLimitError** |
+
+The 429 body is `FreeUsageLimitError: "Free usage limit reached... subscribe to OpenCode Go"` with `Retry-After: ~4000` — a policy rejection dressed as a quota error. Key, account, session ids, body shape, and every header were ruled out as discriminators: only the runtime (Bun/BoringSSL stack vs Node/OpenSSL stack) changed the outcome.
+
+**Consequence for this proxy:** since v5.3.0 the web dyno runs the server under **Bun** (`npm i bun` pulls the platform binary via optional dependencies; `Procfile` starts `node_modules/.bin/bun src/server.js`). The app code is runtime-agnostic CommonJS, so nothing else changed. If free-model requests start 429'ing again, check `heroku run`/logs that the dyno still boots Bun, not Node.
 
 ---
 

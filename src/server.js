@@ -10,7 +10,7 @@ const { KeyPool } = require('./keys');
 const { ModelsCache } = require('./models');
 
 const ROOT = path.resolve(__dirname, '..');
-const VERSION = '5.2.0';
+const VERSION = '5.3.0';
 
 function matchesApiKey(req, expected) {
   if (!expected) return true;
